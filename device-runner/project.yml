@@ -1,0 +1,36 @@
+# Generates DeviceRunner.xcodeproj: `xcodegen` in this directory after changing it.
+name: DeviceRunner
+options:
+  bundleIdPrefix: com.sleeperhq.rozenite
+  deploymentTarget:
+    iOS: "17.0"
+settings:
+  CODE_SIGNING_ALLOWED: "NO"
+  CODE_SIGN_IDENTITY: ""
+  SWIFT_VERSION: "5.0"
+targets:
+  DeviceRunnerHost:
+    type: application
+    platform: iOS
+    sources: [Host]
+    info:
+      path: Host/Info.plist
+      properties:
+        UILaunchScreen: {}
+  DeviceRunnerUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies:
+      - target: DeviceRunnerHost
+    settings:
+      TEST_TARGET_NAME: DeviceRunnerHost
+      GENERATE_INFOPLIST_FILE: "YES"
+schemes:
+  DeviceRunner:
+    build:
+      targets:
+        DeviceRunnerHost: all
+        DeviceRunnerUITests: [test]
+    test:
+      targets: [DeviceRunnerUITests]
