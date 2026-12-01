@@ -55,8 +55,9 @@ there.
 ## For agents
 
 The package installs `rz`, a fast CLI for Rozenite agent tools over Metro's HTTP API, and `sim-screenshot`, a
-small downscaled simulator screenshot. [`skill/SKILL.md`](./skill/SKILL.md) is an agent skill for driving the app
-with them; copy or link it into your agent's skills.
+small downscaled screenshot of a simulator, an emulator or a connected iPhone (through `devicectl`), of whichever
+screen of a foldable is in use. [`skill/SKILL.md`](./skill/SKILL.md) is an agent skill for driving the app with
+them; copy or link it into your agent's skills.
 
 `rz` qualifies `<plugin>.<tool>` with `RZ_PLUGIN_PREFIX` (`@sleeperhq/rozenite-plugin-` by default). `rz restart`
 needs two tools your app adds, named in `RZ_RESTART_TOOL` (restarts the JS) and `RZ_SESSION_TOOL` (answers

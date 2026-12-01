@@ -46,7 +46,8 @@ RZ_PORT=8082 rz …                    # another Metro
    rather than coordinates: a chip bar scrolls when a chip is selected, and a ref follows its element.
    `wait-for-element` is for things that load after the screen settles.
 3. **Screenshot only to check how something looks,** or when the header says the app isn't `active`:
-   `sim-screenshot` (400 px wide), `-a <x,y,w,h from a line>` to crop to one element.
+   `sim-screenshot` (400 px wide), `-a <x,y,w,h from a line>` to crop to one element. It shoots the booted
+   simulator, else the one connected iPhone (`-d <udid>` picks one), and a foldable's screen in use (`-D` picks one).
 4. **Only the Input tools touch the app.** Never post real mouse or keyboard events (Computer Use, `CGEvent`,
    `cliclick`, AppleScript): they take over the user's machine.
 5. **Get there the way a user would**, tapping through the UI; use a deep link only when it is under test.

@@ -1,16 +1,20 @@
 #!/bin/bash
-# A small screenshot of a simulator or emulator, for an agent to look at: downscaled, and optionally
-# cropped to one element's frame from list-elements (in points).
+# A small screenshot of a simulator, emulator or connected iPhone, for an agent to look at: downscaled, and
+# optionally cropped to one element's frame from list-elements (in points).
 #
-#   sim-screenshot                       # booted iOS simulator, 400 px wide
+#   sim-screenshot                       # booted iOS simulator, else the one connected iPhone, 400 px wide
+#   sim-screenshot -d 00008160-…         # a simulator or iPhone by udid or name
+#   sim-screenshot -D 3                  # one display: a simulator's screen id, an iPhone's display id or name
 #   sim-screenshot -c 24,221,354,38      # just that frame (left,top,w,h in points)
 #   sim-screenshot -a 201,240,354,38     # the same, from a list-elements line's @x,y WxH
 #   sim-screenshot --android -s 2.625    # Android: pass the scale from list-elements' header
 #
-# Options: -d <udid> (default: booted), --android [-e <serial>], -c l,t,w,h, -a x,y,w,h, -p <pt> padding (with -a), -s <scale>, -w <px> (0: full size), -o <file>
+# Options: -d <udid|name>, -D <display>, --android [-e <serial>], -c l,t,w,h, -a x,y,w,h, -p <pt> padding (with -a), -s <scale>, -w <px> (0: full size), -o <file>
+# Without -D it shoots the display that's on: a foldable's outer or inner screen, whichever is in use.
 set -euo pipefail
 
-device=booted
+device=""
+display=""
 android=false
 serial=""
 crop=""
@@ -23,7 +27,8 @@ out="/tmp/sim-screenshot-$(date +%H%M%S)-$$.png"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    -d) device="${2:?-d needs a udid}"; shift 2 ;;
+    -d) device="${2:?-d needs a udid or name}"; shift 2 ;;
+    -D) display="${2:?-D needs a display}"; shift 2 ;;
     --android) android=true; shift ;;
     -e) serial="${2:?-e needs a serial}"; shift 2 ;;
     -c) crop="${2:?-c needs l,t,w,h}"; shift 2 ;;
@@ -32,10 +37,12 @@ while [[ $# -gt 0 ]]; do
     -s) scale="${2:?-s needs a scale}"; shift 2 ;;
     -w) width="${2:?-w needs pixels}"; shift 2 ;;
     -o) out="${2:?-o needs a file}"; shift 2 ;;
-    -h|--help) sed -n '2,10p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
     *) echo "Unknown option $1" >&2; exit 2 ;;
   esac
 done
+
+die() { echo "$*" >&2; exit 1; }
 
 workdir="$(mktemp -d)"
 raw="$workdir/shot.png"
@@ -46,14 +53,93 @@ if [[ -n "$around" ]]; then
   crop=$(awk -v x="$ax" -v y="$ay" -v w="$aw" -v h="$ah" -v p="$padding" 'BEGIN { l = x - w / 2 - p; t = y - h / 2 - p; printf "%g,%g,%g,%g", (l < 0 ? 0 : l), (t < 0 ? 0 : t), w + 2 * p, h + 2 * p }')
 fi
 
+# The simulator's udid when $1 (or, empty, the booted one) is a simulator; nothing otherwise.
+simulator_udid() {
+  xcrun simctl list devices -j | jq -r --arg d "$1" \
+    '[.devices[][] | select(if $d == "" then .state == "Booted" else .udid == $d or .name == $d end)][0].udid // empty'
+}
+
+# The one iPhone or iPad connected to this Mac.
+connected_device() {
+  local udids
+  udids=$(xcrun devicectl list devices --json-output - -q 2> /dev/null | jq -r \
+    '.result.devices[] | select(.hardwareProperties.reality == "physical" and .connectionProperties.tunnelState == "connected") | .hardwareProperties.udid')
+  case $(grep -c . <<< "$udids") in
+    0) die "No booted iOS simulator or connected iPhone to screenshot" ;;
+    1) echo "$udids" ;;
+    *) die "Several iPhones are connected: pass -d <udid> (xcrun devicectl list devices)" ;;
+  esac
+}
+
+# A simulator's built-in screens, from its device type: id and scale, one per line.
+simulator_screens() {
+  local type bundle
+  type=$(xcrun simctl list devices -j | jq -r --arg u "$1" '.devices[][] | select(.udid == $u) | .deviceTypeIdentifier')
+  bundle=$(xcrun simctl list devicetypes -j | jq -r --arg t "$type" '.devicetypes[] | select(.identifier == $t) | .bundlePath')
+  plutil -convert json -o - "$bundle/Contents/Resources/capabilities.plist" 2> /dev/null |
+    jq -r '.. | objects | select(has("screenID") and has("scale") and .displayType == "integrated") | "\(.screenID) \(.scale)"'
+}
+
+shoot_simulator() {
+  local udid="$1" screens id screen_scale best=0 best_scale="" size
+  screens=$(simulator_screens "$udid" || true)
+
+  if [[ -n "$display" ]]; then
+    xcrun simctl io "$udid" screenshot --display="$display" "$raw" > /dev/null 2>&1 ||
+      die "Couldn't screenshot display $display of simulator $udid; its screens: $(awk '{print $1}' <<< "$screens" | paste -sd ' ' -)"
+    [[ -z "$scale" ]] && scale=$(awk -v d="$display" '$1 == d {print $2}' <<< "$screens")
+    return 0
+  fi
+
+  if (( $(grep -c . <<< "$screens") <= 1 )); then
+    xcrun simctl io "$udid" screenshot "$raw" > /dev/null 2>&1 || die "Couldn't screenshot simulator $udid: is it booted?"
+    [[ -z "$scale" ]] && scale=$(awk '{print $2}' <<< "$screens")
+    return 0
+  fi
+
+  # A foldable: the screen not in use captures as solid black, which compresses to almost nothing.
+  while read -r id screen_scale; do
+    xcrun simctl io "$udid" screenshot --display="$id" "$workdir/$id.png" > /dev/null 2>&1 || continue
+    size=$(stat -f %z "$workdir/$id.png")
+    if (( size > best )); then
+      best=$size
+      best_scale=$screen_scale
+      mv "$workdir/$id.png" "$raw"
+    fi
+  done <<< "$screens"
+  (( best > 0 )) || die "Couldn't screenshot simulator $udid: is it booted?"
+  [[ -z "$scale" ]] && scale=$best_scale
+  return 0
+}
+
+shoot_device() {
+  local udid="$1" displays chosen
+  displays=$(xcrun devicectl device info displays --device "$udid" --json-output - -q 2> /dev/null) ||
+    die "Couldn't reach $udid: is it unlocked and connected (xcrun devicectl list devices)?"
+  chosen=$(jq -c --arg d "$display" '[.result.displays[] |
+    select(if $d == "" then .active else .uniqueId == $d or (.displayId | tostring) == $d or .name == $d end)][0] // empty' <<< "$displays")
+  [[ -n "$chosen" ]] || die "No display ${display:-in use} on $udid; its displays: $(jq -r '[.result.displays[] | "\(.displayId) \(.name)"] | join(", ")' <<< "$displays")"
+
+  xcrun devicectl device capture screenshot --device "$udid" --display-unique-id "$(jq -r .uniqueId <<< "$chosen")" --destination "$raw" -q > /dev/null 2>&1 ||
+    die "Couldn't screenshot $udid: is it unlocked?"
+  [[ -z "$scale" ]] && scale=$(jq -r .pointScale <<< "$chosen")
+  return 0
+}
+
 if $android; then
   if ! adb ${serial:+-s "$serial"} exec-out screencap -p > "$raw" || [[ ! -s "$raw" ]]; then
     echo "adb couldn't take a screenshot: is exactly one emulator running (adb devices), or pass -e <serial>" >&2
     exit 1
   fi
-elif ! xcrun simctl io "$device" screenshot "$raw" > /dev/null 2>&1; then
-  if [[ "$device" == booted ]]; then echo "No booted iOS simulator to screenshot" >&2; else echo "Couldn't screenshot simulator $device: is it booted?" >&2; fi
-  exit 1
+else
+  udid=$(simulator_udid "$device")
+  if [[ -n "$udid" ]]; then
+    shoot_simulator "$udid"
+  elif [[ -n "$device" ]]; then
+    shoot_device "$device"
+  else
+    shoot_device "$(connected_device)"
+  fi
 fi
 
 pixel_width=$(sips -g pixelWidth "$raw" | awk '/pixelWidth/ {print $2}')
