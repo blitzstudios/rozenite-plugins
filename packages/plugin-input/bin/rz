@@ -140,8 +140,10 @@ call() {
   body=$(jq -nc --arg name "$name" --argjson args "$args" '{toolName: $name, args: $args}')
   session > /dev/null
   response=$(post_tool "$body")
-  if jq -e '.ok == false and (.error.message | test("session"; "i"))' <<< "$response" > /dev/null 2>&1; then
-    new_session
+  # A session from an app that has since reloaded or relaunched is gone, or doesn't have the app's tools yet.
+  if jq -e '.ok == false and (.error.message | test("session|not found"; "i"))' <<< "$response" > /dev/null 2>&1; then
+    rm -f "$session_file"
+    session > /dev/null
     response=$(post_tool "$body")
   fi
   [[ -n "$response" ]] || die "No reply from the app on Metro :$port"
@@ -280,6 +282,17 @@ turn_device() {
   [[ -n "$after" ]] && echo "$after"
 }
 
+# Folds or unfolds an emulator, then wakes it and dismisses the keyguard: a fold can put it to sleep, which pauses the app.
+emulator_hinge() {
+  local serial="$1" action="$2"
+  adb -s "$serial" emu "$action"
+  sleep 1
+  if adb -s "$serial" shell dumpsys power | grep -q 'mWakefulness=Asleep'; then
+    adb -s "$serial" shell input keyevent KEYCODE_WAKEUP
+  fi
+  adb -s "$serial" shell wm dismiss-keyguard
+}
+
 orientations="portrait portraitUpsideDown landscapeLeft landscapeRight"
 
 rotate() {
@@ -303,7 +316,7 @@ hinge() {
   if [[ "$(cut -f4 <<< "$line")" == android ]]; then
     [[ "$action" != hinge ]] || die "The emulator folds and unfolds; it doesn't take a hinge angle"
     id=$(emulator_serial "$(cut -f2 <<< "$line")") || exit 1
-    turn_device adb -s "$id" emu "$action"
+    turn_device emulator_hinge "$id" "$action"
     return
   fi
   case "$action" in
