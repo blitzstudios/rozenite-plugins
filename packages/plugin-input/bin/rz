@@ -228,7 +228,9 @@ runner_start() {
   xctestrun=$(runner_xctestrun) || exit 1
   mkdir -p "$dir"
   rm -f "$dir/cmd" "$dir/ack"
-  nohup xcodebuild test-without-building -xctestrun "$xctestrun" -destination "id=$udid" > "$dir/log" 2>&1 &
+  # In a session of its own, so it outlives a shell or agent harness that kills this command's process group.
+  nohup perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' xcodebuild test-without-building -xctestrun "$xctestrun" \
+    -destination "id=$udid" > "$dir/log" 2>&1 &
   echo $! > "$dir/pid"
   for _ in $(seq 180); do
     grep -q '^ready' "$dir/ack" 2> /dev/null && return
