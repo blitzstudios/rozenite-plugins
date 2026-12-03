@@ -52,6 +52,22 @@ RZ_PORT=8082 rz …                    # another Metro
    `cliclick`, AppleScript): they take over the user's machine.
 5. **Get there the way a user would**, tapping through the UI; use a deep link only when it is under test.
 
+## Rotating and folding
+
+```bash
+rz rotate landscapeLeft              # portrait, portraitUpsideDown, landscapeLeft, landscapeRight
+rz fold                              # close a foldable's hinge; rz unfold opens it
+rz hinge 90                          # a hinge angle in degrees, 0 closed to 180 open (iOS)
+```
+
+They turn the simulator or emulator the app runs on the way a hand would, so the app rotates only where it allows
+it. Each waits for the app's window to change size and prints the new screen line, or says it kept its size. On
+iOS the first call builds a small XCUITest runner for this Xcode (a few seconds) and starts it on the simulator,
+which adds its two apps to the home screen; it exits after 15 minutes without a command. `RZ_SIM_UDID` picks a
+simulator when several share a name. On Android they go through `adb` (`ANDROID_SERIAL` picks an emulator), and an
+emulator rotated this way stays locked there until `rz rotate` turns it again. A device can't be turned this way:
+ask the user.
+
 ## Recording a journey and replaying it
 
 Walk it once while `input.start-recording` runs; `input.stop-recording` saves it. Pass `record: false` on the

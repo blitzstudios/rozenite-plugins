@@ -13,6 +13,13 @@
 #   rz wait                            # wait for the plugin tools to come back
 #   rz devices                         # the apps attached to Metro
 #   RZ_DEVICE=android rz …             # one of several: by name, app id or target id; android, ios
+#   rz rotate landscapeLeft            # turn the app's simulator or emulator: portrait, portraitUpsideDown, landscapeLeft, landscapeRight
+#   rz fold | rz unfold | rz hinge 90  # close or open a foldable's hinge, or set its angle in degrees (iOS)
+#
+# rotate, fold and hinge turn the device the way a hand would, so the app rotates only where it allows it, then wait
+# for the app's window to change and print its new screen line. iOS simulators need a small XCUITest runner, built
+# once per Xcode and started on first use (RZ_SIM_UDID picks a simulator by udid); Android goes through adb
+# (ANDROID_SERIAL picks an emulator).
 #
 # Without RZ_PORT it uses the first Metro with an app attached (8081 first, then any other local
 # Metro, such as a worktree's), and says so when that isn't 8081. With several apps attached and no
@@ -26,7 +33,7 @@ prefix="${RZ_PLUGIN_PREFIX:-@sleeperhq/rozenite-plugin-}"
 die() { echo "$*" >&2; exit 1; }
 
 case "${1:-}" in
-  "" | -h | --help) sed -n '2,19p' "$0"; exit 0 ;;
+  "" | -h | --help) sed -n '2,28p' "$0"; exit 0 ;;
 esac
 
 write_atomic() {
@@ -63,21 +70,28 @@ targets() {
     (if (.name | test("API [0-9]+$")) then "android" else "ios" end)] | @tsv'
 }
 
-pick_target() {
+# The target the commands go to, as a `targets` line.
+pick_target_line() {
   local all
   all=$(targets) || die "Metro isn't answering on :$port"
   [[ -n "$all" ]] || die "No app is attached to Metro on :$port; ask for it to be launched"
   if [[ -n "$device" ]]; then
     local wanted
     wanted=$(tr '[:upper:]' '[:lower:]' <<< "$device")
-    awk -F '\t' -v wanted="$wanted" '{ line = tolower($0); if ($4 == wanted || index(line, wanted)) { print $1; exit } }' <<< "$all" |
+    awk -F '\t' -v wanted="$wanted" '{ line = tolower($0); if ($4 == wanted || index(line, wanted)) { print; exit } }' <<< "$all" |
       grep . || die "No attached app matches RZ_DEVICE=$device; rz devices lists them"
     return
   fi
   if (($(wc -l <<< "$all") > 1)); then
     echo "(several apps attached; using $(head -1 <<< "$all" | cut -f2). Set RZ_DEVICE to pick another: rz devices)" >&2
   fi
-  head -1 <<< "$all" | cut -f1
+  head -1 <<< "$all"
+}
+
+pick_target() {
+  local line
+  line=$(pick_target_line) || exit 1
+  cut -f1 <<< "$line"
 }
 
 new_session() {
@@ -160,6 +174,145 @@ wait_ready() {
   die "The app didn't come back with the plugin tools within 30 s; is it a dev build with the Input module?"
 }
 
+# The booted simulator the app runs on, found by the target's device name.
+simulator_udid() {
+  local name="$1" udids
+  [[ -n "${RZ_SIM_UDID:-}" ]] && { echo "$RZ_SIM_UDID"; return; }
+  udids=$(xcrun simctl list devices booted -j | jq -r --arg n "$name" '.devices[][] | select(.state == "Booted" and .name == $n) | .udid')
+  case $(grep -c . <<< "$udids") in
+    0) die "$name isn't a booted simulator; rotate and fold turn simulators and emulators, so turn a device by hand" ;;
+    1) echo "$udids" ;;
+    *) die "Several booted simulators are named $name; set RZ_SIM_UDID to one of: $(paste -sd ' ' - <<< "$udids")" ;;
+  esac
+}
+
+# The emulator the app runs on: ANDROID_SERIAL, the only one running, or the one whose model starts the target's name.
+emulator_serial() {
+  local name="$1" serials serial
+  [[ -n "${ANDROID_SERIAL:-}" ]] && { echo "$ANDROID_SERIAL"; return; }
+  serials=$(adb devices | awk 'NR > 1 && $2 == "device" { print $1 }')
+  [[ -n "$serials" ]] || die "adb lists no running emulator"
+  if (($(grep -c . <<< "$serials") == 1)); then echo "$serials"; return; fi
+  for serial in $serials; do
+    if [[ "$(adb -s "$serial" shell getprop ro.product.model | tr -d '\r')" == "${name%% - *}" ]]; then echo "$serial"; return; fi
+  done
+  die "Several emulators are running and none matches $name; set ANDROID_SERIAL (adb devices)"
+}
+
+runner_source="$(cd "$(dirname "$(readlink -f "$0")")/../device-runner" 2> /dev/null && pwd || true)"
+
+# The runner's .xctestrun, built from the package's sources once per Xcode and per change to them.
+runner_xctestrun() {
+  local key build xctestrun
+  [[ -d "$runner_source" ]] || die "The device runner's sources aren't next to rz ($runner_source)"
+  key="$(xcodebuild -version | tail -1 | awk '{ print $NF }')-$(cd "$runner_source" && find . -type f -not -path '*/xcuserdata/*' | sort | xargs shasum | shasum | cut -c1-12)"
+  build="$HOME/Library/Caches/rozenite-plugin-input/device-runner/$key"
+  xctestrun=$(ls "$build"/dd/Build/Products/*.xctestrun 2> /dev/null | head -1 || true)
+  if [[ -z "$xctestrun" ]]; then
+    echo "(building the device runner for this Xcode, once)" >&2
+    rm -rf "$build"
+    mkdir -p "$build"
+    cp -R "$runner_source" "$build/src"
+    xcodebuild build-for-testing -project "$build/src/DeviceRunner.xcodeproj" -scheme DeviceRunner \
+      -destination 'generic/platform=iOS Simulator' -derivedDataPath "$build/dd" -quiet > "$build/build.log" 2>&1 ||
+      die "The device runner didn't build; see $build/build.log"
+    xctestrun=$(ls "$build"/dd/Build/Products/*.xctestrun | head -1)
+  fi
+  echo "$xctestrun"
+}
+
+# Starts the runner on a simulator unless it's already serving it.
+runner_start() {
+  local udid="$1" dir="/tmp/rz-device-runner/$1" xctestrun
+  if [[ -s "$dir/pid" ]] && kill -0 "$(cat "$dir/pid")" 2> /dev/null && grep -q '^ready' "$dir/ack" 2> /dev/null; then return; fi
+  xctestrun=$(runner_xctestrun) || exit 1
+  mkdir -p "$dir"
+  rm -f "$dir/cmd" "$dir/ack"
+  nohup xcodebuild test-without-building -xctestrun "$xctestrun" -destination "id=$udid" > "$dir/log" 2>&1 &
+  echo $! > "$dir/pid"
+  for _ in $(seq 180); do
+    grep -q '^ready' "$dir/ack" 2> /dev/null && return
+    kill -0 "$(cat "$dir/pid")" 2> /dev/null || break
+    sleep 0.5
+  done
+  die "The device runner didn't start on $udid; see $dir/log"
+}
+
+# Sends the runner one command and prints its answer.
+runner_call() {
+  local udid="$1" dir="/tmp/rz-device-runner/$1" id reply
+  shift
+  runner_start "$udid"
+  id="$(date +%s)$RANDOM"
+  echo "$id $*" | write_atomic "$dir/cmd"
+  for _ in $(seq 200); do
+    reply=$(grep -E "^(done|error) $id( |$)" "$dir/ack" 2> /dev/null || true)
+    if [[ -n "$reply" ]]; then
+      [[ "$reply" == done* ]] || die "${reply#error "$id" }"
+      echo "${reply#done "$id"}" | sed 's/^ //'
+      return
+    fi
+    sleep 0.1
+  done
+  die "The device runner didn't answer; see $dir/log"
+}
+
+screen_line() { call input.list-elements 2> /dev/null | head -1; }
+
+# Runs a device command quietly, then waits up to 6 s for the app's window size to change and prints the new screen line.
+turn_device() {
+  local before after size
+  before=$(screen_line)
+  size=$(grep -oE '[0-9.]+x[0-9.]+pt' <<< "$before" || true)
+  "$@" > /dev/null
+  for _ in $(seq 20); do
+    sleep 0.3
+    after=$(screen_line)
+    if [[ -n "$after" && "$(grep -oE '[0-9.]+x[0-9.]+pt' <<< "$after" || true)" != "$size" ]]; then
+      sleep 0.5
+      screen_line
+      return
+    fi
+  done
+  echo "(the app's window kept its size)"
+  [[ -n "$after" ]] && echo "$after"
+}
+
+orientations="portrait portraitUpsideDown landscapeLeft landscapeRight"
+
+rotate() {
+  local orientation="${1:-}" line id rotation
+  [[ " $orientations " == *" $orientation "* && -n "$orientation" ]] || die "Usage: rz rotate <$(tr ' ' '|' <<< "$orientations")>"
+  line=$(pick_target_line) || exit 1
+  if [[ "$(cut -f4 <<< "$line")" == android ]]; then
+    id=$(emulator_serial "$(cut -f2 <<< "$line")") || exit 1
+    case "$orientation" in portrait) rotation=0 ;; landscapeLeft) rotation=1 ;; portraitUpsideDown) rotation=2 ;; landscapeRight) rotation=3 ;; esac
+    turn_device adb -s "$id" shell wm user-rotation lock "$rotation"
+  else
+    id=$(simulator_udid "$(cut -f2 <<< "$line")") || exit 1
+    turn_device runner_call "$id" orient "$orientation"
+  fi
+}
+
+# `fold`, `unfold`, or `hinge <degrees>` (iOS only).
+hinge() {
+  local action="$1" degrees="${2:-}" line id
+  line=$(pick_target_line) || exit 1
+  if [[ "$(cut -f4 <<< "$line")" == android ]]; then
+    [[ "$action" != hinge ]] || die "The emulator folds and unfolds; it doesn't take a hinge angle"
+    id=$(emulator_serial "$(cut -f2 <<< "$line")") || exit 1
+    turn_device adb -s "$id" emu "$action"
+    return
+  fi
+  case "$action" in
+    fold) degrees=0 ;;
+    unfold) degrees=180 ;;
+    hinge) [[ "$degrees" =~ ^[0-9]+([.][0-9]+)?$ ]] || die "Usage: rz hinge <degrees, 0 closed to 180 open>" ;;
+  esac
+  id=$(simulator_udid "$(cut -f2 <<< "$line")") || exit 1
+  turn_device runner_call "$id" hinge "$(awk -v d="$degrees" 'BEGIN { printf "%.6f", d * 3.14159265358979 / 180 }')"
+}
+
 case "$1" in
   tools)
     tools_json | jq -r --arg filter "${2:-}" --arg prefix "$prefix" '.[] | select(.name | contains($filter)) | "\(.name | ltrimstr($prefix))  \(.description | split(". ")[0])"'
@@ -203,5 +356,8 @@ case "$1" in
     ;;
   wait) wait_ready && echo "ready" ;;
   devices) targets | awk -F '\t' '{ printf "%-8s %-40s %s\n", $4, $2, $3 }' ;;
+  rotate) rotate "${2:-}" ;;
+  fold | unfold) hinge "$1" ;;
+  hinge) hinge hinge "${2:-}" ;;
   *) call "$1" "${2:-}" ;;
 esac

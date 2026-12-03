@@ -59,6 +59,11 @@ small downscaled screenshot of a simulator, an emulator or a connected iPhone (t
 screen of a foldable is in use. [`skill/SKILL.md`](./skill/SKILL.md) is an agent skill for driving the app with
 them; copy or link it into your agent's skills.
 
+`rz rotate`, `rz fold`, `rz unfold` and `rz hinge` turn and fold the simulator or emulator the app runs on: iOS
+through a small XCUITest runner in [`device-runner`](./device-runner), built once per Xcode on first use, and
+Android through `adb`. Regenerate `device-runner/DeviceRunner.xcodeproj` with `xcodegen` after changing
+`project.yml`.
+
 `rz` qualifies `<plugin>.<tool>` with `RZ_PLUGIN_PREFIX` (`@sleeperhq/rozenite-plugin-` by default). `rz restart`
 needs two tools your app adds, named in `RZ_RESTART_TOOL` (restarts the JS) and `RZ_SESSION_TOOL` (answers
 `{ sessionId }`).

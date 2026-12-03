@@ -30,6 +30,8 @@
   "files": [
     "dist",
     "bin",
+    "device-runner",
+    "!device-runner/**/xcuserdata",
     "ios",
     "android",
     "!android/build",
