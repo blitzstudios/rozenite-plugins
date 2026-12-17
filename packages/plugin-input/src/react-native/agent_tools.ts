@@ -13,6 +13,7 @@ import {
 } from '../shared/protocol';
 import type { AgentToolEntry } from '@sleeperhq/rozenite-panel-kit/react-native';
 import type { InputOperations } from './bridge';
+import type { OpenUrlResult } from './native';
 import {
   aimPoint,
   at,
@@ -468,6 +469,31 @@ export function inputAgentTools(ops: InputOperations): AgentToolEntry[] {
         destructive: true,
       },
       handler: async (args) => act(args, 'dismissed the keyboard', () => ops.dismissKeyboard('agent')),
+    },
+    {
+      tool: {
+        name: 'open-url',
+        description:
+          'Opens a link in the app the way one opened from outside it arrives (a deep link like myapp://path, or an https link as a universal link on iOS and an app link on Android) and returns what changed. Unlike simctl openurl or adb, the system never asks which app should open it, so nothing waits on a person. handled: false means the app turned the link down, or has nothing registered for it.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            url: { type: 'string', description: 'The full link, scheme included.' },
+            ...OBSERVE,
+          },
+          required: ['url'],
+        },
+        destructive: true,
+      },
+      handler: async (args) => {
+        const url = typeof args.url === 'string' ? args.url.trim() : '';
+        if (!url) throw new Error('url must be a link, scheme included');
+        let result: OpenUrlResult | undefined;
+        const outcome = await act(args, `opened ${url}`, async () => {
+          result = await ops.openUrl(url, 'agent');
+        });
+        return { ...outcome, handled: result?.handled ?? false, as: result?.as };
+      },
     },
     {
       tool: {

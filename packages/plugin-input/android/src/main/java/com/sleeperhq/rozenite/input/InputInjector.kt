@@ -2,6 +2,8 @@ package com.sleeperhq.rozenite.input
 
 import android.app.Instrumentation
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
@@ -612,6 +614,37 @@ class InputInjector(
                 promise.resolve(null)
             } catch (e: Exception) {
                 promise.reject("ERR_KEYBOARD", e.message, e)
+            }
+        }
+    }
+
+    /** Sends `url` to this app as a VIEW intent, as a link opened outside the app arrives, without the "Open with" chooser. */
+    @ReactMethod
+    fun openURL(url: String, promise: Promise) {
+        UiThreadUtil.runOnUiThread {
+            try {
+                val activity = reactContext.currentActivity
+                if (activity == null) {
+                    promise.reject("ERR_URL", "No activity to open the link in")
+                    return@runOnUiThread
+                }
+                val uri = Uri.parse(url)
+                if (uri.scheme.isNullOrEmpty()) {
+                    promise.reject("ERR_URL", "Not a url: $url")
+                    return@runOnUiThread
+                }
+                val intent = Intent(Intent.ACTION_VIEW, uri)
+                    .addCategory(Intent.CATEGORY_BROWSABLE)
+                    .setPackage(activity.packageName)
+                    .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                val handled = intent.resolveActivity(activity.packageManager) != null
+                if (handled) activity.startActivity(intent)
+                promise.resolve(Arguments.createMap().apply {
+                    putBoolean("handled", handled)
+                    putString("as", "intent")
+                })
+            } catch (e: Exception) {
+                promise.reject("ERR_URL", e.message, e)
             }
         }
     }

@@ -19,7 +19,7 @@ import {
   type SwipeParams,
   type TapTarget,
 } from '../shared/protocol';
-import { isInputAvailable, nativeInput } from './native';
+import { isInputAvailable, nativeInput, type OpenUrlResult } from './native';
 import { quietLogBox } from './quiet_logbox';
 import { reactCommitCount } from './react_commits';
 import { tapPlayer } from './tap_player';
@@ -82,6 +82,8 @@ export type InputOperations = {
   deleteBackward: (count: number, source: InputSource) => Promise<void>;
   /** Ends editing in the focused field, a web page's included, so the keyboard goes away. */
   dismissKeyboard: (source: InputSource) => Promise<void>;
+  /** Opens a link in the app as one opened outside it arrives, with no system prompt. */
+  openUrl: (url: string, source: InputSource) => Promise<OpenUrlResult>;
   startRecording: () => void;
   stopRecording: (name?: string) => Promise<RecordingSummary | null>;
   play: (fileName: string, options?: PlayOptions) => Promise<{ finished: Promise<void> }>;
@@ -190,6 +192,13 @@ export function startInputBridge(client: RozeniteDevToolsClient<InputEventMap>):
       logged(source, 'type', text === '\n' ? 'return' : JSON.stringify(text.length > 40 ? `${text.slice(0, 40)}…` : text), () => nativeInput.typeText(text)),
     deleteBackward: (count, source) => logged(source, 'delete', `×${count}`, () => nativeInput.deleteBackward(count)),
     dismissKeyboard: (source) => logged(source, 'dismiss keyboard', '', () => nativeInput.dismissKeyboard()),
+    openUrl: async (url, source) => {
+      let result: OpenUrlResult = { handled: false, as: 'url' };
+      await logged(source, 'open url', url, async () => {
+        result = await nativeInput.openURL(url);
+      });
+      return result;
+    },
     startRecording: () => tapRecorder.start(),
     stopRecording: async (name) => {
       const summary = await tapRecorder.stop(name);

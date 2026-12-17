@@ -51,6 +51,8 @@ RZ_PORT=8082 rz …                    # another Metro
 4. **Only the Input tools touch the app.** Never post real mouse or keyboard events (Computer Use, `CGEvent`,
    `cliclick`, AppleScript): they take over the user's machine.
 5. **Get there the way a user would**, tapping through the UI; use a deep link only when it is under test.
+   Open it with `open-url` (`rz input.open-url '{"url":"myapp://path"}'`), never `simctl openurl` or `adb`:
+   those make the system ask which app should open it, and nothing answers that in an unattended run.
 
 ## Rotating and folding
 

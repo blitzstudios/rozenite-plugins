@@ -1,6 +1,9 @@
 import { NativeModules } from 'react-native';
 import type { ElementsSnapshot, Point } from '../shared/protocol';
 
+/** Whether the app took the link, and how it was delivered: `url` and `universal link` on iOS, `intent` on Android. */
+export type OpenUrlResult = { handled: boolean; as: 'url' | 'universal link' | 'intent' };
+
 type InputInjectorModule = {
   tap: (x: number, y: number) => Promise<unknown>;
   swipe: (fromX: number, fromY: number, toX: number, toY: number, durationMs: number) => Promise<unknown>;
@@ -9,6 +12,7 @@ type InputInjectorModule = {
   typeText: (text: string) => Promise<unknown>;
   deleteBackward: (count: number) => Promise<unknown>;
   dismissKeyboard: () => Promise<unknown>;
+  openURL: (url: string) => Promise<OpenUrlResult>;
   fingerprint: () => Promise<string>;
 };
 
@@ -46,4 +50,5 @@ export const nativeInput = {
   dismissKeyboard: async () => {
     await injector().dismissKeyboard();
   },
+  openURL: (url: string) => injector().openURL(url),
 };

@@ -723,6 +723,43 @@ RCT_EXPORT_METHOD(dismissKeyboard
   resolve(nil);
 }
 
+// Hands `url` to the app delegate as iOS does for a link opened outside the app, without the system's "Open in" prompt:
+// an http(s) url as a universal link, any other scheme to application:openURL:options:.
+RCT_EXPORT_METHOD(openURL
+                  : (NSString *)urlString resolver
+                  : (RCTPromiseResolveBlock)resolve rejecter
+                  : (RCTPromiseRejectBlock)reject)
+{
+  NSURL *url = [NSURL URLWithString:urlString];
+  if (url.scheme.length == 0) {
+    reject(@"ERR_URL", [NSString stringWithFormat:@"Not a url: %@", urlString], nil);
+    return;
+  }
+  UIApplication *application = [UIApplication sharedApplication];
+  id<UIApplicationDelegate> delegate = application.delegate;
+  NSString *scheme = url.scheme.lowercaseString;
+  if ([scheme isEqualToString:@"https"] || [scheme isEqualToString:@"http"]) {
+    if (![delegate respondsToSelector:@selector(application:continueUserActivity:restorationHandler:)]) {
+      reject(@"ERR_URL", @"The app delegate doesn't handle universal links (application:continueUserActivity:restorationHandler:)", nil);
+      return;
+    }
+    NSUserActivity *activity = [[NSUserActivity alloc] initWithActivityType:NSUserActivityTypeBrowsingWeb];
+    activity.webpageURL = url;
+    BOOL handled = [delegate application:application
+                    continueUserActivity:activity
+                      restorationHandler:^(__unused NSArray<id<UIUserActivityRestoring>> *objects){
+                      }];
+    resolve(@{@"handled" : @(handled), @"as" : @"universal link"});
+    return;
+  }
+  if (![delegate respondsToSelector:@selector(application:openURL:options:)]) {
+    reject(@"ERR_URL", @"The app delegate doesn't handle urls (application:openURL:options:)", nil);
+    return;
+  }
+  BOOL handled = [delegate application:application openURL:url options:@{}];
+  resolve(@{@"handled" : @(handled), @"as" : @"url"});
+}
+
 @end
 
 #endif

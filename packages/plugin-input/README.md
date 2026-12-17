@@ -5,6 +5,8 @@ Native DevTools or an AI agent:
 
 - **Synthetic input** that the app can't tell from a finger: tap, long press, swipe, scroll, typing, return and
   delete, through a debug-only native module (`InputInjector`, iOS and Android).
+- **Links opened in the app** (`open-url`) the way one tapped outside it arrives, a custom scheme or an https
+  universal or app link, without the system's "Open in" prompt that `simctl openurl` and `adb` raise.
 - **The screen as text**: every element with a test id, label or button role, with refs that survive re-renders,
   in reading order, and a diff of what changed after each action. The panel draws it as a wireframe or in the
   app's colors, and you can click, drag, hold and type into it.
