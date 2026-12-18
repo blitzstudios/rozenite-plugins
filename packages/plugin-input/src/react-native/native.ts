@@ -21,11 +21,11 @@ const native: InputInjectorModule | undefined = NativeModules.InputInjector;
 export const isInputAvailable = (): boolean => !!native;
 
 function injector(): InputInjectorModule {
-  if (!native) throw new Error('The InputInjector native module is missing: rebuild the app, as a debug build, after installing @sleeperhq/rozenite-plugin-input.');
+  if (!native) throw new Error('The InputInjector native module is missing: rebuild the app after installing @sleeperhq/rozenite-plugin-input, as a debug build or a release build that opts in (see its README).');
   return native;
 }
 
-/** Synthetic input through the debug-only InputInjector native module. */
+/** Synthetic input through the InputInjector native module. */
 export const nativeInput = {
   tap: async ({ x, y }: Point) => {
     await injector().tap(x, y);

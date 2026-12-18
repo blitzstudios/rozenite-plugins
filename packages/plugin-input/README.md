@@ -22,6 +22,26 @@ Native DevTools or an AI agent:
 Rebuild the app afterwards: the native module autolinks, and is compiled into debug builds only (it uses private
 UIKit API on iOS; Android registers it only in a debuggable build).
 
+To drive a release build too, opt in on both platforms. The JS that calls the injector still has to be in the bundle:
+the package's React Native entry loads it only when `NODE_ENV` isn't `production`.
+
+- iOS, in the Podfile's `post_install`, define `ROZENITE_INPUT_IN_RELEASE` for the pod:
+
+  ```ruby
+  installer.pods_project.targets.each do |target|
+    next unless target.name == 'RozenitePluginInput'
+    target.build_configurations.each do |config|
+      config.build_settings['GCC_PREPROCESSOR_DEFINITIONS'] = ['$(inherited)', 'ROZENITE_INPUT_IN_RELEASE=1']
+    end
+  end
+  ```
+
+- Android, inside `<application>` in the app's manifest:
+
+  ```xml
+  <meta-data android:name="com.sleeperhq.rozenite.input.IN_RELEASE" android:value="true" />
+  ```
+
 ## Set up
 
 Mount `InputDevTools` once, last inside the app's root, so its touch dots draw over every screen:

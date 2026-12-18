@@ -1,6 +1,6 @@
 #import "InputInjector.h"
 
-#if DEBUG
+#if DEBUG || ROZENITE_INPUT_IN_RELEASE
 
 #import <UIKit/UIKit.h>
 #import <objc/message.h>
